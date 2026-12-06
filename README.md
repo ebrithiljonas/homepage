@@ -15,7 +15,7 @@ browser and take effect immediately, with no rebuild.
 
 ```sh
 docker run -d --name homepage -p 8080:8080 -v homepage-data:/data \
-  ghcr.io/<owner>/homepage:latest
+  ghcr.io/ebrithiljonas/homepage:latest
 ```
 
 Open <http://localhost:8080>. A bind mount instead of a named volume must be
@@ -115,14 +115,21 @@ To update the icon collection, change `ICONS_REV` in
 
 ## CI/CD
 
-`.github/workflows/docker.yml` runs gofmt, vet and the tests, then builds a
-multi-arch (`amd64`, `arm64`) image and publishes it to
-`ghcr.io/<owner>/<repo>`:
+`.github/workflows/docker.yml` runs **only when a version tag is pushed**. It
+runs gofmt, vet and the tests, then builds a multi-arch (`amd64`, `arm64`)
+image and publishes it to `ghcr.io/ebrithiljonas/homepage`:
 
-- pushes to `main` publish `latest`, `main` and `sha-…`
-- tags like `v1.2.0` publish `1.2.0` and `1.2`
-- pull requests only build
-- a weekly run rebuilds `latest` to pick up base image updates
+```sh
+git tag -a v0.1.0 -m "v0.1.0"
+git push origin v0.1.0
+```
+
+- `v1.2.3` publishes `1.2.3`, `1.2` and `latest`
+- a pre-release tag such as `v1.2.3-rc1` publishes only `1.2.3-rc1`
+- tags must be full semver (`v0.1.0`, not `v0.1`)
+- pushes to branches and pull requests do not trigger anything
+
+To pick up base image security updates, push a new patch tag.
 
 After the first publish, set the package visibility to public under the
-repository's **Packages** settings if you want to pull it without a login.
+package's settings if you want to pull it without a login.
