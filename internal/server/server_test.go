@@ -34,8 +34,8 @@ func newTestServer(t *testing.T) (*httptest.Server, *store.Store) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	idx := icons.Load(iconsDir)
-	r, err := page.New(web.Template(), web.Style(), web.EditStyle(), idx.Has)
+	idx := icons.Load(iconsDir, filepath.Join(dir, "data", "icons"))
+	r, err := page.New(web.Template(), web.Style(), web.EditStyle(), idx.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,22 +139,26 @@ func TestIcons(t *testing.T) {
 
 	resp := get(t, ts.URL+"/icons/jellyfin.svg", "Accept-Encoding", "gzip")
 	if resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "image/svg+xml" ||
-		resp.Header.Get("Content-Encoding") != "gzip" || !strings.Contains(resp.Header.Get("Cache-Control"), "max-age") {
+		resp.Header.Get("Content-Encoding") != "gzip" || !strings.Contains(resp.Header.Get("Cache-Control"), "max-age") ||
+		!strings.Contains(resp.Header.Get("Content-Security-Policy"), "sandbox") {
 		t.Errorf("unexpected icon response: %d %v", resp.StatusCode, resp.Header)
 	}
 
-	for _, p := range []string{"/icons/missing.svg", "/icons/jellyfin", "/icons/..%2Fdata.json", "/icons/%2e%2e%2fdata.json.svg"} {
+	for _, p := range []string{"/icons/missing.svg", "/icons/jellyfin", "/icons/jellyfin.png", "/icons/..%2Fdata.json", "/icons/%2e%2e%2fdata.json.svg"} {
 		if r := get(t, ts.URL+p); r.StatusCode != 404 {
 			t.Errorf("GET %s = %d, want 404", p, r.StatusCode)
 		}
 	}
 
-	var list struct{ Icons []string }
+	var list struct {
+		Icons  []string
+		Custom []struct{ Name, URL string }
+	}
 	if err := json.Unmarshal([]byte(body(t, get(t, ts.URL+"/api/icons"))), &list); err != nil {
 		t.Fatal(err)
 	}
-	if len(list.Icons) != 1 || list.Icons[0] != "jellyfin" {
-		t.Errorf("icon list = %v", list.Icons)
+	if len(list.Icons) != 1 || list.Icons[0] != "jellyfin" || list.Custom == nil || len(list.Custom) != 0 {
+		t.Errorf("icon list = %+v", list)
 	}
 }
 
@@ -300,5 +304,143 @@ func TestEditPage(t *testing.T) {
 		if r := get(t, ts.URL+p); r.StatusCode != 404 {
 			t.Errorf("GET %s = %d, want 404", p, r.StatusCode)
 		}
+	}
+}
+
+const upSVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><circle cx=".5" cy=".5" r=".5"/></svg>`
+
+// A 1x1 PNG.
+const upPNG = "\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\rIDATx\x9cc\xf8\xff\xff?\x00\x05\xfe\x02\xfe\xa7\x9a\xa0\xa0\x00\x00\x00\x00IEND\xaeB`\x82"
+
+func del(t *testing.T, url string, header ...string) *http.Response {
+	t.Helper()
+	req, _ := http.NewRequest("DELETE", url, nil)
+	for i := 0; i+1 < len(header); i += 2 {
+		req.Header.Set(header[i], header[i+1])
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { resp.Body.Close() })
+	return resp
+}
+
+func TestCustomIconLifecycle(t *testing.T) {
+	ts, st := newTestServer(t)
+
+	// Use an uploaded icon on a link.
+	d, _ := st.Snapshot()
+	d.Groups[0].Links[0].Icon = "my-app"
+	if _, err := st.Save(d); err != nil {
+		t.Fatal(err)
+	}
+	if html := body(t, get(t, ts.URL+"/")); strings.Contains(html, "/icons/my-app") {
+		t.Fatal("icon does not exist yet, the link must fall back to a letter")
+	}
+
+	// Upload it: the page picks it up without touching the data.
+	resp := put(t, ts.URL+"/api/icons/my-app", "image/svg+xml", upSVG)
+	if resp.StatusCode != 200 {
+		t.Fatalf("upload = %d: %s", resp.StatusCode, body(t, resp))
+	}
+	var up struct{ Name, URL, Replaced string }
+	json.Unmarshal([]byte(body(t, resp)), &up)
+	if up.Name != "my-app" || !strings.HasPrefix(up.URL, "/icons/my-app.svg?v=") || up.Replaced != "" {
+		t.Fatalf("upload response = %+v", up)
+	}
+	if html := body(t, get(t, ts.URL+"/")); !strings.Contains(html, `src="/icons/my-app.svg?v=`) {
+		t.Error("page does not show the uploaded icon")
+	}
+	icon := get(t, ts.URL+up.URL)
+	if icon.StatusCode != 200 || icon.Header.Get("Content-Type") != "image/svg+xml" ||
+		!strings.Contains(icon.Header.Get("Content-Security-Policy"), "sandbox") || body(t, icon) != upSVG {
+		t.Errorf("served icon is wrong: %d %v", icon.StatusCode, icon.Header)
+	}
+
+	// It shows up in the picker's list.
+	var list struct {
+		Icons  []string
+		Custom []struct{ Name, URL string }
+	}
+	json.Unmarshal([]byte(body(t, get(t, ts.URL+"/api/icons"))), &list)
+	if len(list.Custom) != 1 || list.Custom[0].Name != "my-app" {
+		t.Errorf("icon list = %+v", list)
+	}
+
+	// Replace it with a PNG: the old format is gone, the URL changes.
+	if r := put(t, ts.URL+"/api/icons/my-app", "image/png", upPNG); r.StatusCode != 200 {
+		t.Fatalf("replace = %d: %s", r.StatusCode, body(t, r))
+	}
+	if r := get(t, ts.URL+"/icons/my-app.svg"); r.StatusCode != 404 {
+		t.Errorf("old format still served: %d", r.StatusCode)
+	}
+	if r := get(t, ts.URL+"/icons/my-app.png"); r.StatusCode != 200 || r.Header.Get("Content-Type") != "image/png" {
+		t.Errorf("new format not served: %d %s", r.StatusCode, r.Header.Get("Content-Type"))
+	}
+
+	// Overriding a bundled icon is allowed and reported.
+	r := put(t, ts.URL+"/api/icons/jellyfin", "image/svg+xml", upSVG)
+	var over struct{ Replaced string }
+	json.Unmarshal([]byte(body(t, r)), &over)
+	if r.StatusCode != 200 || over.Replaced != "bundled" {
+		t.Errorf("override = %d %+v", r.StatusCode, over)
+	}
+
+	// Delete: the link falls back to a letter again, the bundled icon returns.
+	if r := del(t, ts.URL+"/api/icons/my-app"); r.StatusCode != 204 {
+		t.Fatalf("delete = %d", r.StatusCode)
+	}
+	if html := body(t, get(t, ts.URL+"/")); strings.Contains(html, "/icons/my-app") {
+		t.Error("deleted icon is still on the page")
+	}
+	if r := del(t, ts.URL+"/api/icons/my-app"); r.StatusCode != 404 {
+		t.Errorf("second delete = %d, want 404", r.StatusCode)
+	}
+	del(t, ts.URL+"/api/icons/jellyfin")
+	if icon := get(t, ts.URL+"/icons/jellyfin.svg"); icon.StatusCode != 200 || body(t, icon) == upSVG {
+		t.Error("bundled icon was not restored")
+	}
+	// Bundled icons cannot be deleted.
+	if r := del(t, ts.URL+"/api/icons/jellyfin"); r.StatusCode != 404 {
+		t.Errorf("deleting a bundled icon = %d, want 404", r.StatusCode)
+	}
+}
+
+func TestIconUploadRejectsBadInput(t *testing.T) {
+	ts, _ := newTestServer(t)
+
+	tests := []struct {
+		name    string
+		path    string
+		payload string
+		header  []string
+		want    int
+	}{
+		{"not an image", "/api/icons/x", "<html><script>alert(1)</script></html>", nil, 400},
+		{"plain text", "/api/icons/x", "hello", nil, 400},
+		{"empty", "/api/icons/x", "", nil, 400},
+		{"bad name", "/api/icons/Bad_Name", upSVG, nil, 400},
+		{"dotted name", "/api/icons/a.b", upSVG, nil, 400},
+		{"too large", "/api/icons/x", "<svg>" + strings.Repeat("<g/>", 300<<10) + "</svg>", nil, 413},
+		{"cross-site", "/api/icons/x", upSVG, []string{"Sec-Fetch-Site", "cross-site"}, 403},
+		{"foreign origin", "/api/icons/x", upSVG, []string{"Origin", "https://evil.example"}, 403},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resp := put(t, ts.URL+tt.path, "image/svg+xml", tt.payload, tt.header...)
+			if resp.StatusCode != tt.want {
+				t.Errorf("status = %d, want %d: %s", resp.StatusCode, tt.want, body(t, resp))
+			}
+		})
+	}
+	if r := del(t, ts.URL+"/api/icons/jellyfin", "Sec-Fetch-Site", "cross-site"); r.StatusCode != 403 {
+		t.Errorf("cross-site delete = %d, want 403", r.StatusCode)
+	}
+
+	var list struct{ Custom []any }
+	json.Unmarshal([]byte(body(t, get(t, ts.URL+"/api/icons"))), &list)
+	if len(list.Custom) != 0 {
+		t.Errorf("rejected uploads were stored: %v", list.Custom)
 	}
 }

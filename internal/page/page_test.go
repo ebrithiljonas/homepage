@@ -10,15 +10,15 @@ import (
 
 func render(t *testing.T, d store.Data, edit bool, icons ...string) string {
 	t.Helper()
-	has := func(n string) bool {
+	url := func(n string) string {
 		for _, i := range icons {
 			if i == n {
-				return true
+				return "/icons/" + n + ".svg"
 			}
 		}
-		return false
+		return ""
 	}
-	r, err := New(web.Template(), web.Style(), web.EditStyle(), has)
+	r, err := New(web.Template(), web.Style(), web.EditStyle(), url)
 	if err != nil {
 		t.Fatal(err)
 	}

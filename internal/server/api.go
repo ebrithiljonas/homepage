@@ -3,11 +3,14 @@ package server
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 
+	"github.com/ebrithiljonas/homepage/internal/icons"
 	"github.com/ebrithiljonas/homepage/internal/store"
 	"github.com/ebrithiljonas/homepage/internal/themes"
 )
@@ -61,6 +64,60 @@ func (s *Server) handlePutData(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not save")
 	default:
 		writeJSON(w, http.StatusOK, saved)
+	}
+}
+
+// handlePutIcon stores an uploaded icon. The body is the raw image file; its
+// format is detected from the contents, not from what the client claims.
+func (s *Server) handlePutIcon(w http.ResponseWriter, r *http.Request) {
+	if !sameOrigin(r) {
+		writeError(w, http.StatusForbidden, "cross-site request refused")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, icons.MaxIconBytes+1)
+	data, err := io.ReadAll(r.Body)
+	if err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			writeError(w, http.StatusRequestEntityTooLarge, "icon is too large")
+			return
+		}
+		writeError(w, http.StatusBadRequest, "could not read the upload")
+		return
+	}
+
+	e, replaced, err := s.icons.Add(r.PathValue("name"), data)
+	var invalid *icons.InvalidError
+	switch {
+	case errors.As(err, &invalid):
+		writeError(w, http.StatusBadRequest, err.Error())
+	case err != nil:
+		slog.Error("save icon", "err", err)
+		writeError(w, http.StatusInternalServerError, "could not save the icon")
+	default:
+		writeJSON(w, http.StatusOK, struct {
+			Name     string `json:"name"`
+			URL      string `json:"url"`
+			Replaced string `json:"replaced,omitempty"` // "custom" or "bundled"
+		}{e.Name, e.URL(), replaced})
+	}
+}
+
+// handleDeleteIcon removes an uploaded icon. Bundled icons cannot be deleted.
+func (s *Server) handleDeleteIcon(w http.ResponseWriter, r *http.Request) {
+	if !sameOrigin(r) {
+		writeError(w, http.StatusForbidden, "cross-site request refused")
+		return
+	}
+	err := s.icons.Remove(r.PathValue("name"))
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		writeError(w, http.StatusNotFound, "no such custom icon")
+	case err != nil:
+		slog.Error("delete icon", "err", err)
+		writeError(w, http.StatusInternalServerError, "could not delete the icon")
+	default:
+		w.WriteHeader(http.StatusNoContent)
 	}
 }
 

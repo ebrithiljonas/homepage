@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -31,10 +32,12 @@ type Server struct {
 	icons  *icons.Index
 	render *page.Renderer
 
-	iconList *asset
-	editJS   *asset
+	editJS *asset
+
 	iconsMu  sync.Mutex
-	iconAsst map[string]*asset // icons already requested, compressed once
+	iconAsst map[string]iconAsset // icons already requested, compressed once
+	listGen  uint64               // icon generation the cached list was built for
+	list     *asset               // GET /api/icons
 
 	pageMu sync.Mutex
 	cached *pageCache
@@ -44,6 +47,7 @@ type Server struct {
 // were rendered from.
 type pageCache struct {
 	gen   uint64
+	icons uint64 // icon generation: a new or removed icon changes the page
 	theme string
 	stamp time.Time
 	view  *asset // what visitors get
@@ -52,20 +56,13 @@ type pageCache struct {
 
 // New creates a Server.
 func New(s *store.Store, t *themes.Registry, i *icons.Index, r *page.Renderer) (*Server, error) {
-	list, err := json.Marshal(struct {
-		Icons []string `json:"icons"`
-	}{Icons: nonNil(i.Names())})
-	if err != nil {
-		return nil, err
-	}
 	return &Server{
 		store:    s,
 		themes:   t,
 		icons:    i,
 		render:   r,
-		iconList: newAsset("application/json", "public, max-age=3600", time.Time{}, list),
 		editJS:   newAsset("text/javascript; charset=utf-8", pageCacheControl, time.Time{}, web.EditScript()),
-		iconAsst: map[string]*asset{},
+		iconAsst: map[string]iconAsset{},
 	}, nil
 }
 
@@ -74,7 +71,9 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.handleIndex)
 	mux.HandleFunc("GET /icons/{file}", s.handleIcon)
-	mux.HandleFunc("GET /api/icons", func(w http.ResponseWriter, r *http.Request) { s.iconList.serve(w, r) })
+	mux.HandleFunc("GET /api/icons", s.handleIconList)
+	mux.HandleFunc("PUT /api/icons/{name}", s.handlePutIcon)
+	mux.HandleFunc("DELETE /api/icons/{name}", s.handleDeleteIcon)
 	mux.HandleFunc("GET /api/data", s.handleGetData)
 	mux.HandleFunc("PUT /api/data", s.handlePutData)
 	mux.HandleFunc("GET /themes/{file}", s.handleTheme)
@@ -98,16 +97,18 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	c.view.serve(w, r)
 }
 
-// currentPage returns the rendered page, re-rendering only if the data or the
-// theme file changed since the last request.
+// currentPage returns the rendered page, re-rendering only if the data, the
+// icons or the theme file changed since the last request.
 func (s *Server) currentPage() (*pageCache, error) {
 	d, gen := s.store.Snapshot()
+	s.icons.Refresh()
+	igen := s.icons.Generation()
 	stamp := s.themes.Stamp(d.Theme)
 
 	s.pageMu.Lock()
 	defer s.pageMu.Unlock()
 
-	if c := s.cached; c != nil && c.gen == gen && c.theme == d.Theme && c.stamp.Equal(stamp) {
+	if c := s.cached; c != nil && c.gen == gen && c.icons == igen && c.theme == d.Theme && c.stamp.Equal(stamp) {
 		return c, nil
 	}
 
@@ -119,7 +120,7 @@ func (s *Server) currentPage() (*pageCache, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &pageCache{gen: gen, theme: d.Theme, stamp: stamp}
+	c := &pageCache{gen: gen, icons: igen, theme: d.Theme, stamp: stamp}
 	for _, v := range []struct {
 		edit bool
 		dst  **asset
@@ -134,25 +135,87 @@ func (s *Server) currentPage() (*pageCache, error) {
 	return c, nil
 }
 
+// iconAsset is a served icon and the file state it was built from, so a
+// replaced icon is noticed.
+type iconAsset struct {
+	entry icons.Entry
+	asset *asset
+}
+
+var iconTypes = map[string]string{
+	"svg":  "image/svg+xml",
+	"png":  "image/png",
+	"webp": "image/webp",
+	"jpg":  "image/jpeg",
+}
+
+// Uploaded SVGs are only ever shown through <img>, where scripts do not run.
+// This policy also stops them if someone opens an icon URL directly.
+const iconCSP = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+
 func (s *Server) handleIcon(w http.ResponseWriter, r *http.Request) {
-	name, ok := strings.CutSuffix(r.PathValue("file"), ".svg")
-	if !ok {
+	file := r.PathValue("file")
+	dot := strings.LastIndexByte(file, '.')
+	if dot < 0 {
+		http.NotFound(w, r)
+		return
+	}
+	name, ext := file[:dot], file[dot+1:]
+
+	s.icons.Refresh()
+	e, ok := s.icons.Lookup(name)
+	if !ok || e.Ext != ext {
 		http.NotFound(w, r)
 		return
 	}
 
 	s.iconsMu.Lock()
-	a := s.iconAsst[name]
-	if a == nil {
-		raw, mod, found := s.icons.Read(name)
-		if !found {
+	cached, found := s.iconAsst[name]
+	if !found || cached.entry != e {
+		raw, err := os.ReadFile(e.Path)
+		if err != nil {
 			s.iconsMu.Unlock()
 			http.NotFound(w, r)
 			return
 		}
-		a = newAsset("image/svg+xml", iconCacheControl, mod, raw)
-		s.iconAsst[name] = a
+		cached = iconAsset{entry: e, asset: newAsset(iconTypes[ext], iconCacheControl, e.Mod, raw)}
+		s.iconAsst[name] = cached
 	}
+	s.iconsMu.Unlock()
+
+	w.Header().Set("Content-Security-Policy", iconCSP)
+	cached.asset.serve(w, r)
+}
+
+// handleIconList returns what the editor's icon picker needs: the names of
+// the bundled icons (always SVG) and the uploaded ones with their URLs.
+func (s *Server) handleIconList(w http.ResponseWriter, r *http.Request) {
+	s.icons.Refresh()
+	gen := s.icons.Generation()
+
+	s.iconsMu.Lock()
+	if s.list == nil || s.listGen != gen {
+		type custom struct {
+			Name string `json:"name"`
+			URL  string `json:"url"`
+		}
+		list := struct {
+			Icons  []string `json:"icons"`
+			Custom []custom `json:"custom"`
+		}{Icons: nonNil(s.icons.Bundled()), Custom: []custom{}}
+		for _, e := range s.icons.Custom() {
+			list.Custom = append(list.Custom, custom{e.Name, e.URL()})
+		}
+		raw, err := json.Marshal(list)
+		if err != nil {
+			s.iconsMu.Unlock()
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		// Revalidate every time: the list changes when icons are uploaded.
+		s.list, s.listGen = newAsset("application/json", "no-cache", time.Time{}, raw), gen
+	}
+	a := s.list
 	s.iconsMu.Unlock()
 
 	a.serve(w, r)

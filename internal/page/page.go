@@ -11,21 +11,18 @@ import (
 	"github.com/ebrithiljonas/homepage/internal/store"
 )
 
-// IconPath is the URL prefix under which bundled icons are served.
-const IconPath = "/icons/"
-
 // Renderer turns store data into a complete HTML document.
 type Renderer struct {
 	tmpl      *template.Template
 	style     template.CSS
 	editStyle template.CSS
-	// hasIcon reports whether a bundled icon with this name exists.
-	hasIcon func(name string) bool
+	// iconURL returns where the named icon is served, or "" if there is none.
+	iconURL func(name string) string
 }
 
 // New parses the page template. style is the shared layout CSS, editStyle the
 // extra CSS of the editing variant.
-func New(tmpl, style, editStyle string, hasIcon func(string) bool) (*Renderer, error) {
+func New(tmpl, style, editStyle string, iconURL func(string) string) (*Renderer, error) {
 	t, err := template.New("index").Parse(tmpl)
 	if err != nil {
 		return nil, err
@@ -34,7 +31,7 @@ func New(tmpl, style, editStyle string, hasIcon func(string) bool) (*Renderer, e
 		tmpl:      t,
 		style:     template.CSS(style),
 		editStyle: template.CSS(editStyle),
-		hasIcon:   hasIcon,
+		iconURL:   iconURL,
 	}, nil
 }
 
@@ -103,10 +100,8 @@ func (r *Renderer) iconSrc(icon string) string {
 		return ""
 	case strings.HasPrefix(icon, "http://"), strings.HasPrefix(icon, "https://"):
 		return icon
-	case r.hasIcon(icon):
-		return IconPath + icon + ".svg"
 	}
-	return ""
+	return r.iconURL(icon)
 }
 
 func host(raw string) string {

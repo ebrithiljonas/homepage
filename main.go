@@ -3,7 +3,7 @@
 // Configuration (environment variables):
 //
 //	ADDR        listen address            (default ":8080")
-//	DATA_DIR    holds data.json, themes/  (default "data")
+//	DATA_DIR    holds data.json, themes/ and uploaded icons/  (default "data")
 //	ICONS_DIR   bundled SVG icons         (default "icons")
 //
 // `homepage healthcheck` exits 0 if a running instance answers on ADDR.
@@ -55,10 +55,10 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	idx := icons.Load(iconsDir)
+	idx := icons.Load(iconsDir, filepath.Join(dataDir, "icons"))
 	th := themes.New(filepath.Join(dataDir, "themes"), web.Themes())
 
-	renderer, err := page.New(web.Template(), web.Style(), web.EditStyle(), idx.Has)
+	renderer, err := page.New(web.Template(), web.Style(), web.EditStyle(), idx.URL)
 	if err != nil {
 		return err
 	}
