@@ -45,8 +45,22 @@ type Data struct {
 
 var iconName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
 
+// ValidationError means the document itself is wrong, as opposed to a
+// problem with storing it. Its message is meant to be shown to the user.
+type ValidationError struct{ Msg string }
+
+func (e *ValidationError) Error() string { return e.Msg }
+
 // Validate checks that the document is safe to store and render.
+// A failure is always a *ValidationError.
 func (d *Data) Validate() error {
+	if err := d.validate(); err != nil {
+		return &ValidationError{Msg: err.Error()}
+	}
+	return nil
+}
+
+func (d *Data) validate() error {
 	if err := checkText("title", d.Title); err != nil {
 		return err
 	}

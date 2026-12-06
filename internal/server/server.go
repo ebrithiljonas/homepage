@@ -14,6 +14,7 @@ import (
 	"github.com/jonas/homepage/internal/page"
 	"github.com/jonas/homepage/internal/store"
 	"github.com/jonas/homepage/internal/themes"
+	"github.com/jonas/homepage/web"
 )
 
 const (
@@ -31,6 +32,7 @@ type Server struct {
 	render *page.Renderer
 
 	iconList *asset
+	editJS   *asset
 	iconsMu  sync.Mutex
 	iconAsst map[string]*asset // icons already requested, compressed once
 
@@ -38,12 +40,14 @@ type Server struct {
 	cached *pageCache
 }
 
-// pageCache is the rendered page together with what it was rendered from.
+// pageCache holds both variants of the rendered page together with what they
+// were rendered from.
 type pageCache struct {
 	gen   uint64
 	theme string
 	stamp time.Time
-	asset *asset
+	view  *asset // what visitors get
+	edit  *asset // the same page with the editor (/?edit)
 }
 
 // New creates a Server.
@@ -60,6 +64,7 @@ func New(s *store.Store, t *themes.Registry, i *icons.Index, r *page.Renderer) (
 		icons:    i,
 		render:   r,
 		iconList: newAsset("application/json", "public, max-age=3600", time.Time{}, list),
+		editJS:   newAsset("text/javascript; charset=utf-8", pageCacheControl, time.Time{}, web.EditScript()),
 		iconAsst: map[string]*asset{},
 	}, nil
 }
@@ -70,23 +75,32 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /{$}", s.handleIndex)
 	mux.HandleFunc("GET /icons/{file}", s.handleIcon)
 	mux.HandleFunc("GET /api/icons", func(w http.ResponseWriter, r *http.Request) { s.iconList.serve(w, r) })
+	mux.HandleFunc("GET /api/data", s.handleGetData)
+	mux.HandleFunc("PUT /api/data", s.handlePutData)
+	mux.HandleFunc("GET /themes/{file}", s.handleTheme)
+	mux.HandleFunc("GET /edit.js", func(w http.ResponseWriter, r *http.Request) { s.editJS.serve(w, r) })
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok\n")) })
 	return secureHeaders(mux)
 }
 
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
-	a, err := s.currentPage()
+	c, err := s.currentPage()
 	if err != nil {
 		slog.Error("render page", "err", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	a.serve(w, r)
+	if r.URL.Query().Has("edit") {
+		w.Header().Set("Content-Security-Policy", editCSP)
+		c.edit.serve(w, r)
+		return
+	}
+	c.view.serve(w, r)
 }
 
 // currentPage returns the rendered page, re-rendering only if the data or the
 // theme file changed since the last request.
-func (s *Server) currentPage() (*asset, error) {
+func (s *Server) currentPage() (*pageCache, error) {
 	d, gen := s.store.Snapshot()
 	stamp := s.themes.Stamp(d.Theme)
 
@@ -94,7 +108,7 @@ func (s *Server) currentPage() (*asset, error) {
 	defer s.pageMu.Unlock()
 
 	if c := s.cached; c != nil && c.gen == gen && c.theme == d.Theme && c.stamp.Equal(stamp) {
-		return c.asset, nil
+		return c, nil
 	}
 
 	css, _, err := s.themes.CSS(d.Theme)
@@ -105,13 +119,19 @@ func (s *Server) currentPage() (*asset, error) {
 	if err != nil {
 		return nil, err
 	}
-	html, err := s.render.Render(d, css)
-	if err != nil {
-		return nil, err
+	c := &pageCache{gen: gen, theme: d.Theme, stamp: stamp}
+	for _, v := range []struct {
+		edit bool
+		dst  **asset
+	}{{false, &c.view}, {true, &c.edit}} {
+		html, err := s.render.Render(d, css, v.edit)
+		if err != nil {
+			return nil, err
+		}
+		*v.dst = newAsset("text/html; charset=utf-8", pageCacheControl, time.Time{}, html)
 	}
-	a := newAsset("text/html; charset=utf-8", pageCacheControl, time.Time{}, html)
-	s.cached = &pageCache{gen: gen, theme: d.Theme, stamp: stamp, asset: a}
-	return a, nil
+	s.cached = c
+	return c, nil
 }
 
 func (s *Server) handleIcon(w http.ResponseWriter, r *http.Request) {
@@ -138,14 +158,21 @@ func (s *Server) handleIcon(w http.ResponseWriter, r *http.Request) {
 	a.serve(w, r)
 }
 
-// secureHeaders adds conservative defaults. The page has no scripts, so the
-// policy is strict; it will be relaxed for the editor script later.
-func secureHeaders(next http.Handler) http.Handler {
-	const csp = "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' http: https: data:; " +
+// The page itself has no scripts, so its policy is strict. Only the editing
+// variant may run the editor script (same origin) and talk to the API.
+const (
+	viewCSP = "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' http: https: data:; " +
 		"base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+	editCSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
+		"img-src 'self' http: https: data:; connect-src 'self'; " +
+		"base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+)
+
+// secureHeaders adds conservative defaults to every response.
+func secureHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
-		h.Set("Content-Security-Policy", csp)
+		h.Set("Content-Security-Policy", viewCSP)
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		next.ServeHTTP(w, r)

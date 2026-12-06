@@ -35,7 +35,7 @@ func newTestServer(t *testing.T) (*httptest.Server, *store.Store) {
 		t.Fatal(err)
 	}
 	idx := icons.Load(iconsDir)
-	r, err := page.New(web.Template(), web.Style(), idx.Has)
+	r, err := page.New(web.Template(), web.Style(), web.EditStyle(), idx.Has)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,5 +165,140 @@ func TestNotFoundAndHealth(t *testing.T) {
 	}
 	if r := get(t, ts.URL+"/healthz"); r.StatusCode != 200 {
 		t.Errorf("/healthz = %d", r.StatusCode)
+	}
+}
+
+func put(t *testing.T, url, contentType, payload string, header ...string) *http.Response {
+	t.Helper()
+	req, _ := http.NewRequest("PUT", url, strings.NewReader(payload))
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
+	for i := 0; i+1 < len(header); i += 2 {
+		req.Header.Set(header[i], header[i+1])
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { resp.Body.Close() })
+	return resp
+}
+
+func currentJSON(t *testing.T, ts *httptest.Server) (store.Data, []string) {
+	t.Helper()
+	var got struct {
+		Data   store.Data
+		Themes []string
+	}
+	if err := json.Unmarshal([]byte(body(t, get(t, ts.URL+"/api/data"))), &got); err != nil {
+		t.Fatal(err)
+	}
+	return got.Data, got.Themes
+}
+
+func TestSaveRoundTrip(t *testing.T) {
+	ts, _ := newTestServer(t)
+
+	d, themeNames := currentJSON(t, ts)
+	if len(themeNames) == 0 || d.Version != 1 {
+		t.Fatalf("unexpected GET /api/data: %+v %v", d, themeNames)
+	}
+	d.Title = "Saved via API"
+	d.Groups[0].Links = append(d.Groups[0].Links, store.Link{Name: "New", URL: "https://new.example.com"})
+	payload, _ := json.Marshal(d)
+
+	resp := put(t, ts.URL+"/api/data", "application/json", string(payload))
+	if resp.StatusCode != 200 {
+		t.Fatalf("PUT status = %d: %s", resp.StatusCode, body(t, resp))
+	}
+
+	html := body(t, get(t, ts.URL+"/"))
+	if !strings.Contains(html, "Saved via API") || !strings.Contains(html, "https://new.example.com") {
+		t.Error("saved change is not visible on the page")
+	}
+	if got, _ := currentJSON(t, ts); got.Version != 2 {
+		t.Errorf("version = %d, want 2", got.Version)
+	}
+
+	// The same (now stale) document again is a conflict.
+	if r := put(t, ts.URL+"/api/data", "application/json", string(payload)); r.StatusCode != http.StatusConflict {
+		t.Errorf("stale PUT = %d, want 409", r.StatusCode)
+	}
+}
+
+func TestSaveRejectsBadInput(t *testing.T) {
+	ts, _ := newTestServer(t)
+	d, _ := currentJSON(t, ts)
+	d.Groups[0].Links[0].URL = "javascript:alert(1)"
+	badURL, _ := json.Marshal(d)
+
+	tests := []struct {
+		name        string
+		contentType string
+		payload     string
+		header      []string
+		want        int
+	}{
+		{"invalid url", "application/json", string(badURL), nil, 400},
+		{"not json", "application/json", "{nope", nil, 400},
+		{"unknown field", "application/json", `{"version":1,"title":"x","theme":"t","groups":[],"evil":1}`, nil, 400},
+		{"wrong content type", "text/plain", string(badURL), nil, 415},
+		{"no content type", "", `{}`, nil, 415},
+		{"cross-site fetch", "application/json", `{}`, []string{"Sec-Fetch-Site", "cross-site"}, 403},
+		{"foreign origin", "application/json", `{}`, []string{"Origin", "https://evil.example"}, 403},
+		{"too large", "application/json", `{"title":"` + strings.Repeat("a", 2<<20) + `"}`, nil, 413},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resp := put(t, ts.URL+"/api/data", tt.contentType, tt.payload, tt.header...)
+			if resp.StatusCode != tt.want {
+				t.Errorf("status = %d, want %d: %s", resp.StatusCode, tt.want, body(t, resp))
+			}
+		})
+	}
+
+	// Nothing above may have changed the data.
+	if got, _ := currentJSON(t, ts); got.Version != 1 {
+		t.Errorf("rejected requests changed the data (version %d)", got.Version)
+	}
+
+	// Same-origin browser requests pass.
+	d, _ = currentJSON(t, ts)
+	ok, _ := json.Marshal(d)
+	if r := put(t, ts.URL+"/api/data", "application/json", string(ok), "Sec-Fetch-Site", "same-origin"); r.StatusCode != 200 {
+		t.Errorf("same-origin PUT = %d", r.StatusCode)
+	}
+}
+
+func TestEditPage(t *testing.T) {
+	ts, _ := newTestServer(t)
+
+	view := get(t, ts.URL+"/")
+	if csp := view.Header.Get("Content-Security-Policy"); strings.Contains(csp, "script-src") {
+		t.Errorf("view page must not allow scripts: %s", csp)
+	}
+
+	edit := get(t, ts.URL+"/?edit")
+	if csp := edit.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "script-src 'self'") {
+		t.Errorf("edit page must allow its own script: %s", csp)
+	}
+	if !strings.Contains(body(t, edit), `<script src="/edit.js"`) {
+		t.Error("edit page does not load the editor")
+	}
+
+	js := get(t, ts.URL+"/edit.js")
+	if js.StatusCode != 200 || !strings.HasPrefix(js.Header.Get("Content-Type"), "text/javascript") {
+		t.Errorf("/edit.js = %d %s", js.StatusCode, js.Header.Get("Content-Type"))
+	}
+
+	css := get(t, ts.URL+"/themes/tokyo-night.css")
+	if css.StatusCode != 200 || !strings.Contains(body(t, css), "--accent") {
+		t.Errorf("theme css = %d", css.StatusCode)
+	}
+	for _, p := range []string{"/themes/nope.css", "/themes/tokyo-night", "/themes/..%2Fx.css"} {
+		if r := get(t, ts.URL+p); r.StatusCode != 404 {
+			t.Errorf("GET %s = %d, want 404", p, r.StatusCode)
+		}
 	}
 }

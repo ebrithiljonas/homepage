@@ -8,7 +8,7 @@ import (
 	"github.com/jonas/homepage/web"
 )
 
-func render(t *testing.T, d store.Data, icons ...string) string {
+func render(t *testing.T, d store.Data, edit bool, icons ...string) string {
 	t.Helper()
 	has := func(n string) bool {
 		for _, i := range icons {
@@ -18,11 +18,11 @@ func render(t *testing.T, d store.Data, icons ...string) string {
 		}
 		return false
 	}
-	r, err := New(web.Template(), web.Style(), has)
+	r, err := New(web.Template(), web.Style(), web.EditStyle(), has)
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := r.Render(d, ":root{--bg:#000}")
+	out, err := r.Render(d, ":root{--bg:#000}", edit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +37,7 @@ func TestRender(t *testing.T) {
 			{Name: "Remote", URL: "https://b.example.com", Icon: "https://cdn.example.com/x.png"},
 		}},
 	}}
-	out := render(t, d, "jellyfin")
+	out := render(t, d, false, "jellyfin")
 
 	for _, want := range []string{
 		"<title>My &lt;Lab&gt;</title>",
@@ -58,7 +58,7 @@ func TestRender(t *testing.T) {
 }
 
 func TestRenderEmpty(t *testing.T) {
-	out := render(t, store.Data{Title: "Empty"})
+	out := render(t, store.Data{Title: "Empty"}, false)
 	if !strings.Contains(out, "No links yet.") {
 		t.Errorf("missing empty state:\n%s", out)
 	}
@@ -69,7 +69,27 @@ func TestRenderEscapesUnsafeURL(t *testing.T) {
 	d := store.Data{Title: "T", Groups: []store.Group{
 		{Name: "G", Links: []store.Link{{Name: "x", URL: "javascript:alert(1)"}}},
 	}}
-	if out := render(t, d); strings.Contains(out, `href="javascript:`) {
+	if out := render(t, d, false); strings.Contains(out, `href="javascript:`) {
 		t.Errorf("javascript: URL was rendered:\n%s", out)
+	}
+}
+
+func TestEditVariant(t *testing.T) {
+	d := store.Data{Title: "T", Groups: []store.Group{{Name: "G", Links: []store.Link{{Name: "x", URL: "https://x.example.com"}}}}}
+
+	view := render(t, d, false)
+	if !strings.Contains(view, `href="/?edit"`) || strings.Contains(view, "<script") {
+		t.Error("view page needs the edit link and no script")
+	}
+
+	edit := render(t, d, true)
+	if !strings.Contains(edit, `<script src="/edit.js" defer>`) || strings.Contains(edit, `href="/?edit"`) {
+		t.Error("edit page needs the script and no edit link")
+	}
+	if !strings.Contains(edit, ".ed-bar") {
+		t.Error("edit page is missing the editor CSS")
+	}
+	if strings.Contains(view, ".ed-bar") {
+		t.Error("view page must not carry the editor CSS")
 	}
 }

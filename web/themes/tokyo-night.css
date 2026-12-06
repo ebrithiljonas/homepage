@@ -8,4 +8,5 @@
   --fg: #c0caf5;
   --muted: #7982a9;
   --accent: #7aa2f7;
+  --danger: #f7768e; /* optional, used for errors in the editor */
 }

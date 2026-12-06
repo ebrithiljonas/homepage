@@ -45,7 +45,7 @@ func run() error {
 	idx := icons.Load(iconsDir)
 	th := themes.New(filepath.Join(dataDir, "themes"), web.Themes())
 
-	renderer, err := page.New(web.Template(), web.Style(), idx.Has)
+	renderer, err := page.New(web.Template(), web.Style(), web.EditStyle(), idx.Has)
 	if err != nil {
 		return err
 	}
