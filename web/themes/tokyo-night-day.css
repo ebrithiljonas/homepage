@@ -1,0 +1,12 @@
+/* Tokyo Night Day (light). A theme only sets these variables (colors), never layout. */
+:root {
+  color-scheme: light;
+  --bg: #e1e2e7;
+  --surface: #eceef4;
+  --surface-hover: #f5f6fa;
+  --border: #b6bad0;
+  --fg: #3760bf;
+  --muted: #5c6a9f;
+  --accent: #2e7de9;
+  --danger: #f52a65;
+}

@@ -5,8 +5,11 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"testing/fstest"
+
+	"github.com/jonas/homepage/web"
 )
 
 func TestRegistry(t *testing.T) {
@@ -41,6 +44,32 @@ func TestRegistry(t *testing.T) {
 	for _, bad := range []string{"missing", "../etc/passwd", "", "Upper"} {
 		if _, _, err := r.CSS(bad); !errors.Is(err, ErrNotFound) {
 			t.Errorf("CSS(%q) err = %v, want ErrNotFound", bad, err)
+		}
+	}
+}
+
+// Every built-in theme must define all variables the stylesheets rely on,
+// otherwise parts of the page would silently lose their color.
+func TestBuiltinThemesAreComplete(t *testing.T) {
+	r := New("", web.Themes())
+	names := r.List()
+	if len(names) < 2 {
+		t.Fatalf("expected several built-in themes, got %v", names)
+	}
+	for _, name := range names {
+		css, _, err := r.CSS(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, v := range []string{"--bg:", "--surface:", "--surface-hover:", "--border:", "--fg:", "--muted:", "--accent:", "--danger:", "color-scheme:"} {
+			if !strings.Contains(css, v) {
+				t.Errorf("theme %s does not define %s", name, v)
+			}
+		}
+		for _, bad := range []string{"padding", "margin", "font", "width", "display"} {
+			if strings.Contains(css, bad+":") {
+				t.Errorf("theme %s sets %q, themes must only set colors", name, bad)
+			}
 		}
 	}
 }

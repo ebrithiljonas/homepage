@@ -1,0 +1,12 @@
+/* Gruvbox Dark. A theme only sets these variables (colors), never layout. */
+:root {
+  color-scheme: dark;
+  --bg: #282828;
+  --surface: #3c3836;
+  --surface-hover: #45403d;
+  --border: #665c54;
+  --fg: #ebdbb2;
+  --muted: #a89984;
+  --accent: #fabd2f;
+  --danger: #fb4934;
+}

@@ -1,0 +1,12 @@
+/* Catppuccin Mocha. A theme only sets these variables (colors), never layout. */
+:root {
+  color-scheme: dark;
+  --bg: #1e1e2e;
+  --surface: #313244;
+  --surface-hover: #3a3b50;
+  --border: #45475a;
+  --fg: #cdd6f4;
+  --muted: #a6adc8;
+  --accent: #89b4fa;
+  --danger: #f38ba8;
+}

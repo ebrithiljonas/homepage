@@ -1,0 +1,12 @@
+/* Nord. A theme only sets these variables (colors), never layout. */
+:root {
+  color-scheme: dark;
+  --bg: #2e3440;
+  --surface: #3b4252;
+  --surface-hover: #434c5e;
+  --border: #4c566a;
+  --fg: #e5e9f0;
+  --muted: #a3adc2;
+  --accent: #88c0d0;
+  --danger: #bf616a;
+}
