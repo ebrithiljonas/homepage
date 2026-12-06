@@ -1,0 +1,11 @@
+/* Tokyo Night. A theme only sets these variables (colors), never layout. */
+:root {
+  color-scheme: dark;
+  --bg: #1a1b26;
+  --surface: #24283b;
+  --surface-hover: #292e42;
+  --border: #3b4261;
+  --fg: #c0caf5;
+  --muted: #7982a9;
+  --accent: #7aa2f7;
+}

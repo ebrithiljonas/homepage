@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}}</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%237aa2f7'/%3E%3Cpath d='M9 16h14M16 9v14' stroke='%231a1b26' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
+<style>{{.ThemeCSS}}{{.Style}}</style>
+</head>
+<body>
+<main>
+<h1>{{.Title}}</h1>
+{{- range .Groups}}
+<section>
+<h2>{{.Name}}</h2>
+<ul class="grid">
+{{- $lazy := .Lazy}}
+{{- range .Links}}
+<li><a class="card" href="{{.URL}}">
+{{- if .IconSrc}}<img src="{{.IconSrc}}" alt="" width="40" height="40" decoding="async"{{if $lazy}} loading="lazy"{{end}}>
+{{- else}}<span class="mono" aria-hidden="true">{{.Letter}}</span>{{end -}}
+<span class="text"><span class="name">{{.Name}}</span><span class="host">{{.Host}}</span></span></a></li>
+{{- end}}
+</ul>
+</section>
+{{- else}}
+<p class="empty">No links yet.</p>
+{{- end}}
+</main>
+</body>
+</html>
