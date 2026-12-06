@@ -1,18 +1,23 @@
 # syntax=docker/dockerfile:1
 
 # --- 1. icon collection (pinned in scripts/fetch-icons.sh) ------------------
-FROM alpine:3 AS icons
+# Both build stages run on the build machine, so multi-arch builds need no
+# emulation: the icons are plain SVGs and Go cross-compiles natively. The
+# final stage has no RUN step for the same reason.
+FROM --platform=$BUILDPLATFORM alpine:3 AS icons
 RUN apk add --no-cache git
 COPY scripts/fetch-icons.sh /fetch-icons.sh
 RUN sh /fetch-icons.sh /icons
 
 # --- 2. static Go binary ----------------------------------------------------
-FROM golang:1.25-alpine AS build
+FROM --platform=$BUILDPLATFORM golang:1.25-alpine AS build
+ARG TARGETOS TARGETARCH
 WORKDIR /src
 COPY go.mod ./
 RUN go mod download
 COPY . .
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /homepage .
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+    go build -trimpath -ldflags="-s -w" -o /homepage .
 # distroless has no shell, so prepare the data directory here
 RUN mkdir /data
 
