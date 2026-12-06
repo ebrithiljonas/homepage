@@ -10,11 +10,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jonas/homepage/internal/icons"
-	"github.com/jonas/homepage/internal/page"
-	"github.com/jonas/homepage/internal/store"
-	"github.com/jonas/homepage/internal/themes"
-	"github.com/jonas/homepage/web"
+	"github.com/ebrithiljonas/homepage/internal/icons"
+	"github.com/ebrithiljonas/homepage/internal/page"
+	"github.com/ebrithiljonas/homepage/internal/store"
+	"github.com/ebrithiljonas/homepage/internal/themes"
+	"github.com/ebrithiljonas/homepage/web"
 )
 
 const (

@@ -8,8 +8,8 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/jonas/homepage/internal/store"
-	"github.com/jonas/homepage/internal/themes"
+	"github.com/ebrithiljonas/homepage/internal/store"
+	"github.com/ebrithiljonas/homepage/internal/themes"
 )
 
 const maxBodyBytes = 1 << 20 // 1 MiB is far more than any link list needs

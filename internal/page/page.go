@@ -8,7 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/jonas/homepage/internal/store"
+	"github.com/ebrithiljonas/homepage/internal/store"
 )
 
 // IconPath is the URL prefix under which bundled icons are served.

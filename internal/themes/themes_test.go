@@ -9,7 +9,7 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/jonas/homepage/web"
+	"github.com/ebrithiljonas/homepage/web"
 )
 
 func TestRegistry(t *testing.T) {

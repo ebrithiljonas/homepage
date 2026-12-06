@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jonas/homepage/internal/store"
-	"github.com/jonas/homepage/web"
+	"github.com/ebrithiljonas/homepage/internal/store"
+	"github.com/ebrithiljonas/homepage/web"
 )
 
 func render(t *testing.T, d store.Data, edit bool, icons ...string) string {
