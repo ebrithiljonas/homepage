@@ -1,0 +1,7 @@
+# runtime data and fetched icon set (see scripts/fetch-icons.sh)
+/data/
+/icons/
+
+# build output
+/bin/
+/homepage
