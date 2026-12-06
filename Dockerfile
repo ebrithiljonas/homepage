@@ -13,18 +13,16 @@ COPY go.mod ./
 RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /homepage .
+# distroless has no shell, so prepare the data directory here
+RUN mkdir /data
 
 # --- 3. final image ---------------------------------------------------------
-# The binary is static, so it does not depend on the base image. Alpine gives
-# a shell for `docker exec` and keeps the image small.
-FROM alpine:3
-# uid 65532 is what the earlier distroless image used, so existing volumes
-# stay writable.
-RUN addgroup -g 65532 -S nonroot \
-    && adduser -u 65532 -S -G nonroot -H -s /sbin/nologin nonroot \
-    && mkdir /data && chown nonroot:nonroot /data
+# No shell, no package manager: just the binary and the icons. The
+# healthcheck is a subcommand of the binary for the same reason.
+FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /homepage /homepage
 COPY --from=icons /icons /icons
+COPY --from=build --chown=nonroot:nonroot /data /data
 
 ENV ADDR=:8080 DATA_DIR=/data ICONS_DIR=/icons
 EXPOSE 8080
