@@ -3,6 +3,8 @@
 A small, fast page that lists your self-hosted sites. Links are edited in the
 browser and take effect immediately, with no rebuild.
 
+![The page with three groups of links, in the Tokyo Night theme](docs/screenshot.png)
+
 - **Fast:** the page is server-rendered HTML with inlined CSS and no
   JavaScript (about 2 KB gzipped for 14 links).
 - **Simple:** one static Go binary, one JSON file, no database.
@@ -38,6 +40,8 @@ things in place, add, delete and reorder groups and links with the arrow
 buttons, pick an icon by searching the collection (or paste an image URL),
 and switch the theme with a live preview. **Save** (or Ctrl+S) stores the
 change and shows the page.
+
+![The editor with the icon picker open, searching for "git"](docs/editor.png)
 
 If the page was changed elsewhere in the meantime, saving fails instead of
 overwriting it; reload and redo the edit.
