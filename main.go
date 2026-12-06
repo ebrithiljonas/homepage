@@ -5,12 +5,16 @@
 //	ADDR        listen address            (default ":8080")
 //	DATA_DIR    holds data.json, themes/  (default "data")
 //	ICONS_DIR   bundled SVG icons         (default "icons")
+//
+// `homepage healthcheck` exits 0 if a running instance answers on ADDR.
 package main
 
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -27,6 +31,15 @@ import (
 )
 
 func main() {
+	// `homepage healthcheck` is used by the container HEALTHCHECK, since the
+	// final image has no shell or curl.
+	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
+		if err := healthcheck(env("ADDR", ":8080")); err != nil {
+			fmt.Fprintln(os.Stderr, "unhealthy:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err := run(); err != nil {
 		slog.Error("fatal", "err", err)
 		os.Exit(1)
@@ -84,6 +97,26 @@ func run() error {
 		}
 		return nil
 	}
+}
+
+func healthcheck(addr string) error {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return err
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		host = "127.0.0.1"
+	}
+	client := http.Client{Timeout: 3 * time.Second}
+	resp, err := client.Get("http://" + net.JoinHostPort(host, port) + "/healthz")
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("status %d", resp.StatusCode)
+	}
+	return nil
 }
 
 func env(key, fallback string) string {
