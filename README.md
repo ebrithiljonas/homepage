@@ -4,7 +4,7 @@ A small, fast page that lists your self-hosted sites. Links are edited in the
 browser and take effect immediately, with no rebuild.
 
 - **Fast:** the page is server-rendered HTML with inlined CSS and no
-  JavaScript (about 1.7 KB gzipped for 14 links).
+  JavaScript (about 2 KB gzipped for 14 links).
 - **Simple:** one static Go binary, one JSON file, no database.
 - **Icons:** the SVGs of [dashboard-icons](https://github.com/homarr-labs/dashboard-icons)
   (about 4000 services) are baked into the image.
