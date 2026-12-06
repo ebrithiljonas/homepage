@@ -132,7 +132,7 @@ To update the icon collection, change `ICONS_REV` in
 ## CI/CD
 
 `.github/workflows/docker.yml` runs **only when a version tag is pushed**. It
-runs gofmt, vet and the tests, then builds a multi-arch (`amd64`, `arm64`)
+runs gofmt, vet and the tests, then builds an `amd64`
 image and publishes it to `ghcr.io/ebrithiljonas/homepage`:
 
 ```sh
