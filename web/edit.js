@@ -8,8 +8,9 @@
 
   let state;            // the document being edited (same shape as data.json)
   let themes = [];      // available theme names
-  let iconNames = [];   // bundled icon names, sorted
-  let iconSet = new Set();
+  let bundledNames = []; // bundled icon names (always SVG), sorted
+  let bundledSet = new Set();
+  let custom = new Map(); // uploaded icons: name -> URL
   let dirty = false;
   let statusEl;
 
@@ -39,8 +40,9 @@
       const [cur, icons] = await Promise.all([getJSON('/api/data'), getJSON('/api/icons')]);
       state = cur.data;
       themes = cur.themes;
-      iconNames = icons.icons;
-      iconSet = new Set(iconNames);
+      bundledNames = icons.icons;
+      bundledSet = new Set(bundledNames);
+      custom = new Map(icons.custom.map((c) => [c.name, c.url]));
     } catch (err) {
       app.replaceChildren(h('p', { class: 'empty' }, `Could not load the editor: ${err.message}`));
       return;
@@ -59,7 +61,16 @@
   function iconSrc(icon) {
     if (!icon) return '';
     if (/^https?:\/\//.test(icon)) return icon;
-    return iconSet.has(icon) ? `/icons/${icon}.svg` : '';
+    return custom.get(icon) || (bundledSet.has(icon) ? `/icons/${icon}.svg` : '');
+  }
+
+  const iconKnown = (name) => custom.has(name) || bundledSet.has(name);
+
+  // "My App Logo.PNG" -> "my-app-logo": the name an uploaded icon is stored under.
+  function slug(filename) {
+    const base = filename.replace(/\.[^.]*$/, '');
+    return base.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '').slice(0, 64).replace(/-+$/, '') || 'icon';
   }
 
   function prettyTheme(name) {
@@ -173,7 +184,7 @@
       src ? h('img', { src, alt: '' }) : h('span', { class: 'mono' }, (link.name.trim()[0] || '+').toUpperCase()));
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
-      openPicker(link, row, btn);
+      openPicker(link, row);
     });
     return btn;
   }
@@ -187,15 +198,19 @@
     picker = null;
   }
 
-  function openPicker(link, row, btn) {
+  function openPicker(link, row) {
     const wasOpenHere = picker && picker.parentNode === row;
     closePicker();
     if (wasOpenHere) return;
 
     const results = h('div', { class: 'ed-icons' });
     const hint = h('p', { class: 'ed-hint' });
-    const search = h('input', { class: 'ed-input', type: 'search', placeholder: 'Search icons, or paste an image URL',
-      'aria-label': 'Search icons', value: iconSet.has(link.icon) ? '' : link.icon || '' });
+    const search = h('input', { class: 'ed-input', type: 'search',
+      placeholder: 'Search icons, or paste an image URL', 'aria-label': 'Search icons',
+      value: iconKnown(link.icon) ? '' : link.icon || '' });
+    const file = h('input', { type: 'file', hidden: true,
+      accept: '.svg,.png,.webp,.jpg,.jpeg,image/svg+xml,image/png,image/webp,image/jpeg',
+      onchange: (e) => { if (e.target.files[0]) upload(e.target.files[0]); } });
 
     function choose(value) {
       link.icon = value;
@@ -203,29 +218,86 @@
       render();
     }
 
+    function say(msg, isError = false) {
+      hint.textContent = msg;
+      hint.className = 'ed-hint' + (isError ? ' error' : '');
+    }
+
+    function tile(name) {
+      const isCustom = custom.has(name);
+      return h('div', { class: 'ed-tile' },
+        h('button', { class: 'ed-pick', type: 'button', title: isCustom ? `${name} (your icon)` : name,
+          onclick: () => choose(name) },
+          h('img', { src: iconSrc(name), alt: name, loading: 'lazy' })),
+        isCustom ? h('button', { class: 'ed-del', type: 'button', title: `Delete your icon "${name}"`,
+          'aria-label': `Delete your icon ${name}`,
+          onclick: (e) => { e.stopPropagation(); removeCustom(name); } }, '✕') : null);
+    }
+
     function update() {
       const q = search.value.trim().toLowerCase();
       results.replaceChildren();
       if (/^https?:\/\//.test(q)) {
-        hint.textContent = 'Press Enter to use this URL.';
+        say('Press Enter to use this URL.');
         return;
       }
+      const mine = [...custom.keys()].sort();
       if (!q) {
-        hint.textContent = `Type to search ${iconNames.length} icons.`;
+        say(mine.length
+          ? `Your icons. Type to search ${bundledNames.length} more, or upload one.`
+          : `Type to search ${bundledNames.length} icons, or upload your own.`);
+        results.append(...mine.map(tile));
         return;
       }
-      const starts = [], contains = [];
-      for (const n of iconNames) {
-        const idx = n.indexOf(q);
-        if (idx === 0) starts.push(n);
-        else if (idx > 0) contains.push(n);
+      // Prefix matches first, then other matches; your own icons before bundled ones.
+      const match = (names) => {
+        const starts = [], contains = [];
+        for (const n of names) {
+          const i = n.indexOf(q);
+          if (i === 0) starts.push(n);
+          else if (i > 0) contains.push(n);
+        }
+        return starts.concat(contains);
+      };
+      const all = match(mine).concat(match(bundledNames.filter((n) => !custom.has(n))));
+      say(!all.length ? 'No matching icon. You can upload your own.'
+        : all.length > MAX_RESULTS ? `${all.length} matches, showing ${MAX_RESULTS}.` : `${all.length} matches.`);
+      results.append(...all.slice(0, MAX_RESULTS).map(tile));
+    }
+
+    async function upload(f) {
+      say(`Uploading ${f.name}…`);
+      try {
+        const res = await fetch(`/api/icons/${encodeURIComponent(slug(f.name))}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': f.type || 'application/octet-stream' },
+          body: f,
+        });
+        const body = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(body.error || `${res.status} ${res.statusText}`);
+        custom.set(body.name, body.url);
+        choose(body.name); // use it for this link right away
+        setStatus(body.replaced === 'bundled'
+          ? `Uploaded "${body.name}". It replaces the bundled icon with the same name.`
+          : `Uploaded "${body.name}".`);
+      } catch (err) {
+        say(err.message, true);
       }
-      const all = starts.concat(contains);
-      hint.textContent = all.length ? (all.length > MAX_RESULTS ? `${all.length} matches, showing ${MAX_RESULTS}.` : `${all.length} matches.`)
-        : 'No matching icon.';
-      for (const n of all.slice(0, MAX_RESULTS)) {
-        results.append(h('button', { type: 'button', title: n, onclick: () => choose(n) },
-          h('img', { src: `/icons/${n}.svg`, alt: n, loading: 'lazy' })));
+    }
+
+    async function removeCustom(name) {
+      if (!confirm(`Delete your icon "${name}"? Links that use it fall back to a letter.`)) return;
+      try {
+        const res = await fetch(`/api/icons/${encodeURIComponent(name)}`, { method: 'DELETE' });
+        if (!res.ok && res.status !== 404) {
+          const body = await res.json().catch(() => ({}));
+          throw new Error(body.error || `${res.status} ${res.statusText}`);
+        }
+        custom.delete(name);
+        render();
+        setStatus(`Deleted "${name}".`);
+      } catch (err) {
+        say(err.message, true);
       }
     }
 
@@ -233,11 +305,22 @@
     search.addEventListener('keydown', (e) => {
       const v = search.value.trim();
       if (e.key === 'Enter' && /^https?:\/\//.test(v)) { e.preventDefault(); choose(v); }
-      else if (e.key === 'Enter') { e.preventDefault(); results.querySelector('button')?.click(); }
+      else if (e.key === 'Enter') { e.preventDefault(); results.querySelector('.ed-pick')?.click(); }
     });
 
-    picker = h('div', { class: 'ed-picker', onclick: (e) => e.stopPropagation() },
-      search, hint, results,
+    picker = h('div', { class: 'ed-picker', onclick: (e) => e.stopPropagation(),
+      ondragover: (e) => { e.preventDefault(); picker.classList.add('drop'); },
+      ondragleave: () => picker.classList.remove('drop'),
+      ondrop: (e) => {
+        e.preventDefault();
+        picker.classList.remove('drop');
+        if (e.dataTransfer.files[0]) upload(e.dataTransfer.files[0]);
+      } },
+      h('div', { class: 'ed-pickhead' },
+        search,
+        h('button', { class: 'ed-btn small', type: 'button', onclick: () => file.click() }, 'Upload'),
+        file),
+      hint, results,
       h('div', { class: 'ed-pickfoot' },
         h('button', { class: 'ed-btn small', type: 'button', onclick: () => choose('') }, 'No icon'),
         h('button', { class: 'ed-btn small', type: 'button', onclick: closePicker }, 'Close')));

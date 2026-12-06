@@ -7,7 +7,7 @@ browser and take effect immediately, with no rebuild.
   JavaScript (about 2 KB gzipped for 14 links).
 - **Simple:** one static Go binary, one JSON file, no database.
 - **Icons:** the SVGs of [dashboard-icons](https://github.com/homarr-labs/dashboard-icons)
-  (about 4000 services) are baked into the image.
+  (about 4000 services) are baked into the image, and you can upload your own.
 - **Themes:** Tokyo Night by default. A theme is a single CSS file that only
   sets colors.
 
@@ -24,8 +24,8 @@ writable by the container user (`uid 65532`): `chown 65532 ./data`.
 | Variable    | Default | Meaning                                  |
 | ----------- | ------- | ---------------------------------------- |
 | `ADDR`      | `:8080` | Listen address                           |
-| `DATA_DIR`  | `/data` | `data.json` and optional `themes/`       |
-| `ICONS_DIR` | `/icons`| Directory of `<name>.svg` icon files     |
+| `DATA_DIR`  | `/data` | `data.json`, `themes/` and `icons/`      |
+| `ICONS_DIR` | `/icons`| The bundled, read-only icon collection   |
 
 > **There is no authentication.** Anyone who can reach the page can edit it.
 > Put it behind your VPN or reverse proxy auth if it is reachable from the
@@ -61,9 +61,25 @@ request, and an invalid file is ignored (the last good version stays live).
 }
 ```
 
-`icon` is the name of an icon (the file name without `.svg`), or an `http(s)`
-image URL. Without an icon, or with an unknown name, the link shows its first
+`icon` is the name of a bundled or uploaded icon (the file name without its
+extension), or an `http(s)` image URL. Without an icon, or with an unknown name, the link shows its first
 letter.
+
+## Custom icons
+
+Click the icon of a link, then **Upload** (or drop a file onto the picker).
+The icon is stored under its file name (`My App.png` becomes `my-app`), used
+for that link right away, and from then on listed first in the picker and in
+searches. Hover over one of your icons to delete it.
+
+- Formats: SVG, PNG, WebP and JPEG. The format is detected from the file
+  contents, not from its name.
+- Limits: 512 KB per icon and 200 icons, because there is no login.
+- Uploads live in `DATA_DIR/icons/`, so they are kept in the `/data` volume
+  and survive recreating or updating the container. You can also copy files
+  there by hand (`<name>.svg`, lowercase letters, digits and dashes).
+- An uploaded icon with the name of a bundled one replaces it. Deleting your
+  icon brings the bundled one back.
 
 ## Themes
 
@@ -105,7 +121,7 @@ main.go             wiring and configuration
 internal/store      data model, validation, atomic JSON storage
 internal/page       renders the HTML
 internal/themes     built-in and user themes
-internal/icons      icon index
+internal/icons      bundled and custom icons, upload validation
 internal/server     HTTP routes, caching, compression, save API
 web/                template, CSS, editor script, built-in themes (embedded)
 ```

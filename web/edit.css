@@ -190,9 +190,20 @@
   box-shadow: 0 8px 24px rgb(0 0 0 / 0.35);
 }
 
-.ed-picker .ed-input {
-  width: 100%;
+.ed-picker.drop {
+  background: var(--surface-hover);
+  outline: 2px dashed var(--accent);
+  outline-offset: -6px;
+}
+
+.ed-pickhead {
+  display: flex;
+  gap: 0.5rem;
   margin-bottom: 0.6rem;
+}
+
+.ed-pickhead .ed-input {
+  flex: 1;
 }
 
 .ed-icons {
@@ -200,11 +211,18 @@
   grid-template-columns: repeat(auto-fill, minmax(44px, 1fr));
   gap: 0.35rem;
   max-height: 14rem;
+  padding: 6px; /* room for the delete badge that sticks out of a tile */
   overflow-y: auto;
 }
 
-.ed-icons button {
+.ed-tile {
+  position: relative;
   height: 44px;
+}
+
+.ed-pick {
+  width: 100%;
+  height: 100%;
   padding: 4px;
   background: var(--bg);
   border: 1px solid transparent;
@@ -212,22 +230,56 @@
   cursor: pointer;
 }
 
-.ed-icons button:hover,
-.ed-icons button:focus-visible {
+.ed-pick:hover,
+.ed-pick:focus-visible {
   border-color: var(--accent);
   outline: none;
 }
 
-.ed-icons img {
+.ed-pick img {
   width: 100%;
   height: 100%;
   object-fit: contain;
+}
+
+/* Delete button of your own icons, only visible on hover or keyboard focus. */
+.ed-del {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  display: none;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  color: var(--fg);
+  font-size: 0.6rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.ed-tile:hover .ed-del,
+.ed-tile:focus-within .ed-del {
+  display: block;
+}
+
+.ed-del:hover,
+.ed-del:focus-visible {
+  border-color: var(--danger, var(--accent));
+  color: var(--danger, var(--accent));
 }
 
 .ed-hint {
   margin: 0.4rem 0;
   color: var(--muted);
   font-size: 0.85rem;
+}
+
+.ed-hint.error {
+  color: var(--danger, var(--accent));
+  font-weight: 600;
 }
 
 .ed-pickfoot {
